@@ -67,11 +67,21 @@ function dlDistance(a, b, cap) {
   }
   return d[m][n];
 }
+// Fuzzy-match guardrails for topic identification: a misspelled query term
+// matches a topic token when their trigram Jaccard reaches FUZZY_TRIGRAM_MIN,
+// or when both tokens are long enough that a single Damerau edit is a
+// plausible typo rather than a different word (FUZZY_EDIT_MAX_DIST on tokens
+// of at least FUZZY_EDIT_MIN_LEN). Tokens shorter than FUZZY_MIN_TOKEN_LEN
+// never fuzzy-match: too little signal to trust.
+const FUZZY_MIN_TOKEN_LEN = 4;
+const FUZZY_TRIGRAM_MIN = 0.45;
+const FUZZY_EDIT_MIN_LEN = 7;
+const FUZZY_EDIT_MAX_DIST = 1;
 function fuzzyMatch(qt, tok) {
   if (qt === tok) return true;
-  if (qt.length < 4 || tok.length < 4) return false;
-  if (trigramSim(qt, tok) >= 0.45) return true;
-  if (Math.min(qt.length, tok.length) >= 7 && dlDistance(qt, tok, 1) <= 1) return true;
+  if (qt.length < FUZZY_MIN_TOKEN_LEN || tok.length < FUZZY_MIN_TOKEN_LEN) return false;
+  if (trigramSim(qt, tok) >= FUZZY_TRIGRAM_MIN) return true;
+  if (Math.min(qt.length, tok.length) >= FUZZY_EDIT_MIN_LEN && dlDistance(qt, tok, FUZZY_EDIT_MAX_DIST) <= FUZZY_EDIT_MAX_DIST) return true;
   return false;
 }
 
@@ -103,8 +113,10 @@ function budgetFilled(input, req) {
   const mb = req.budget?.maxBeliefs;
   if (typeof mb !== 'number') return false;
   const qdom = scopeDomains(req.scope);
+  const events = Array.isArray(input?.events) ? input.events : [];
   let overhead = 0;
-  for (const ev of input.events) {
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue;
     const a = ev.attributes ?? {};
     if (ev.owner !== req.user) continue;
     if (a.superseded_by || a.epistemic_status === 'superseded' || a.epistemic_status === 'archived') continue;
@@ -173,7 +185,8 @@ function solve(input, opts = {}) {
   if (!query.trim() || qTerms.length === 0) return [];
   if (budgetFilled(input, req)) return [];
 
-  const elig = input.events.filter((e) => eligible(e, req));
+  const events = Array.isArray(input?.events) ? input.events : [];
+  const elig = events.filter((e) => e && typeof e === 'object' && eligible(e, req));
   if (elig.length === 0) return [];
   const anyAttrs = elig.some((e) => e.attributes && (e.attributes.canonical_name || (e.attributes.aliases ?? []).length));
   if (!anyAttrs) return solvePlain(input, req, elig, qTerms, k);
